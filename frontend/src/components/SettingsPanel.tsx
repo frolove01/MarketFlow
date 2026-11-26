@@ -1,12 +1,20 @@
-import { useState } from "react";
-import chevron from "../assets/chevron.png";
+import { useState, type ReactNode } from "react";
+import { SessionTimeField } from "./SessionTimeField";
+import { formatUtcLabel, formatZoneLabel } from "../time";
 import { parseHm } from "../hm";
-import { instrumentGroups } from "../instruments";
+import { currenciesForInstruments, instrumentGroups } from "../instruments";
 import type { UserPrefs } from "../prefs";
 import { timezoneOptions } from "../timezones";
-import { formatZoneLabel } from "../time";
 
 type Section = "timezone" | "session" | "instruments" | "news" | null;
+
+function Disclosure({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+  return (
+    <div id={`settings-${id}`} className="disclosure" data-open={open} aria-hidden={!open} inert={!open}>
+      <div>{children}</div>
+    </div>
+  );
+}
 
 type SettingsPanelProps = {
   prefs: UserPrefs;
@@ -20,6 +28,12 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
   const [from, setFrom] = useState(prefs.tradingFrom ?? "");
   const [to, setTo] = useState(prefs.tradingTo ?? "");
 
+  const [sessionVisited, setSessionVisited] = useState(false);
+  const currencies = currenciesForInstruments(prefs.instruments);
+  const instrumentSummary = currencies
+    ? `${prefs.instruments.length} selected · ${currencies.join(" · ")}`
+    : "All calendar currencies";
+
   const toggle = (next: Exclude<Section, null>) => setSection((current) => (current === next ? null : next));
 
   const fromMinute = parseHm(from);
@@ -30,7 +44,7 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
       ? null
       : fromMinute !== null && toMinute !== null
         ? "From and To must differ"
-        : "Use HH:MM (24h) in both fields";
+        : "Enter both times, from 00:00 to 23:59";
 
   function commitSession(nextFrom: string, nextTo: string) {
     const nextFromMinute = parseHm(nextFrom);
@@ -43,19 +57,21 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
     if (nextFrom !== prefs.tradingFrom || nextTo !== prefs.tradingTo) onChange({ tradingFrom: nextFrom, tradingTo: nextTo });
   }
 
-  const row = (id: Exclude<Section, null>, label: string, className: string) => (
+  const row = (id: Exclude<Section, null>, label: string, summary: string) => (
     <button
-      className={`settings-row ${className}`}
+      className="settings-row"
+      aria-label={label}
+      aria-description={summary}
       type="button"
+      aria-controls={`settings-${id}`}
       aria-expanded={section === id}
       onClick={() => toggle(id)}
     >
       <span className="settings-row-label">
         {label}
-        <span className="settings-chevron-box">
-          <img className={section === id ? "settings-chevron open" : "settings-chevron"} src={chevron} alt="" />
-        </span>
+        <small>{summary}</small>
       </span>
+      <span className="settings-chevron" aria-hidden="true" />
     </button>
   );
 
@@ -63,8 +79,8 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
     <section className="settings" aria-label="Trading strategy settings">
       <h1 className="settings-title">Trading strategy settings</h1>
 
-      {row("timezone", "Time Zone (UTC)", "row-timezone")}
-      {section === "timezone" && (
+      {row("timezone", "Time Zone (UTC)", formatUtcLabel(prefs.utcOffset))}
+      <Disclosure id="timezone" open={section === "timezone"}>
         <ul className="settings-body timezone-list" role="listbox" aria-label="Time Zone (UTC)">
           {timezoneOptions.map((option) => (
             <li key={option.offset}>
@@ -80,44 +96,30 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
             </li>
           ))}
         </ul>
-      )}
+      </Disclosure>
 
-      {row("session", "Your Trading Session", "row-session")}
-      {section === "session" && (
-        <div className="settings-body session-body">
-          <label className="session-label session-from">From</label>
-          <input
-            className="session-field session-from"
-            aria-label="From"
-            inputMode="numeric"
-            placeholder="10:00"
-            maxLength={5}
-            value={from}
-            onChange={(event) => {
-              setFrom(event.target.value);
-              commitSession(event.target.value, to);
-            }}
-          />
-          <label className="session-label session-to">To</label>
-          <input
-            className="session-field session-to"
-            aria-label="To"
-            inputMode="numeric"
-            placeholder="18:00"
-            maxLength={5}
-            value={to}
-            onChange={(event) => {
-              setTo(event.target.value);
-              commitSession(from, event.target.value);
-            }}
-          />
-          {sessionError && <p className="settings-error">{sessionError}</p>}
+      {row("session", "Your Trading Session", prefs.tradingFrom && prefs.tradingTo
+        ? `${prefs.tradingFrom}–${prefs.tradingTo} · ${formatUtcLabel(prefs.utcOffset)}`
+        : "10:00–18:00 · UTC+3 (default)")}
+      <Disclosure id="session" open={section === "session"}>
+        <div className="settings-body session-body" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setSessionVisited(true);
+        }}>
+          <SessionTimeField label="From" value={from} placeholder="10:00" onChange={(value) => {
+            setFrom(value);
+            commitSession(value, to);
+          }} />
+          <SessionTimeField label="To" value={to} placeholder="18:00" onChange={(value) => {
+            setTo(value);
+            commitSession(from, value);
+          }} />
+          {sessionError && (sessionVisited || (from.length === 5 && to.length === 5)) && <p role="status" className="settings-error">{sessionError}</p>}
         </div>
-      )}
+      </Disclosure>
 
-      {row("instruments", "Market Instruments", "row-instruments")}
-      {section === "instruments" &&
-        instrumentGroups.map((group) => (
+      {row("instruments", "Market Instruments", instrumentSummary)}
+      <Disclosure id="instruments" open={section === "instruments"}>
+        {instrumentGroups.map((group) => (
           <div className={`settings-body instrument-group group-${group.name.toLowerCase()}`} key={group.name}>
             <span className="instrument-group-name">{group.name}</span>
             <div className="instrument-buttons">
@@ -144,9 +146,10 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
             </div>
           </div>
         ))}
+      </Disclosure>
 
-      {row("news", "News Notifications", section === "instruments" ? "row-news after-instruments" : "row-news")}
-      {section === "news" && (
+      {row("news", "News Notifications", prefs.newsNotifications ? "On · delivery in development" : "Off")}
+      <Disclosure id="news" open={section === "news"}>
         <label className="settings-body news-body">
           <input
             className="news-checkbox"
@@ -155,12 +158,11 @@ export function SettingsPanel({ prefs, onChange }: SettingsPanelProps) {
             onChange={(event) => onChange({ newsNotifications: event.target.checked })}
           />
           <span className="news-text">
-            Notify before high-impact news
-            <br />
-            (15 minutes before release)
+            15 minutes before high-impact news
+            <small>Telegram delivery is in development.</small>
           </span>
         </label>
-      )}
+      </Disclosure>
     </section>
   );
 }

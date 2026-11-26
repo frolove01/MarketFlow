@@ -5,7 +5,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { Timeline } from "./components/Timeline";
 import { mockEvents } from "./mockEvents";
 import { DEFAULT_PREFS, loadPrefs, savePrefs, type UserPrefs } from "./prefs";
-import { HOUR_MS } from "./time";
+import { DAY_MS, HOUR_MS } from "./time";
 import type { ApiStatus, NewsEvent } from "./types";
 
 // Development switches: ?mock=1 shows sample events, ?now=<ISO> shifts the header clock and the timeline
@@ -17,7 +17,7 @@ const clockOffsetMs = clockStart && !Number.isNaN(clockStart.getTime()) ? clockS
 
 const STATUS_REFRESH_MS = 20_000; // News and News soon windows are minutes long
 const EVENTS_REFRESH_MS = 5 * 60_000;
-const EVENTS_WINDOW_HOURS = 4; // the timeline shows about +-2.2 h
+const EVENTS_LOOKBACK_HOURS = 4; // the timeline shows about +-2.2 h
 
 function currentTime() {
   return new Date(Date.now() + clockOffsetMs);
@@ -36,13 +36,40 @@ export function App() {
   const [prefsReady, setPrefsReady] = useState(!withTelegram);
   const [status, setStatus] = useState<ApiStatus | null>(null);
   const [events, setEvents] = useState<NewsEvent[]>([]);
+  const [eventsUnavailable, setEventsUnavailable] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [isUtcOpen, setUtcOpen] = useState(false);
   const [isSettingsOpen, setSettingsOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   // Bumped when the server has confirmed a save: status and events are reloaded then, not on the optimistic change.
   const [savedVersion, setSavedVersion] = useState(0);
+  const latestSave = useRef(0);
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+
+  useEffect(() => {
+    if (!isUtcOpen && !isSettingsOpen && !openGroup) return;
+    const triggerSelector = isSettingsOpen ? ".cell-gear" : isUtcOpen ? ".cell-utc" : ".timeline button[aria-expanded=true]";
+    const panelSelector = isSettingsOpen ? ".settings" : isUtcOpen ? ".utc-menu" : ".news-cards";
+    const close = () => {
+      setSettingsOpen(false);
+      setUtcOpen(false);
+      setOpenGroup(null);
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest(panelSelector + ", " + triggerSelector)) close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      document.querySelector<HTMLElement>(triggerSelector)?.focus();
+      close();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [isSettingsOpen, isUtcOpen, openGroup]);
 
   const handleError = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) setSessionExpired(true);
@@ -123,18 +150,23 @@ export function App() {
       controller.abort();
       controller = new AbortController();
       const { signal } = controller;
-      const centre = new Date();
+      const centre = currentTime();
       fetchEvents(
-        new Date(centre.getTime() - EVENTS_WINDOW_HOURS * HOUR_MS),
-        new Date(centre.getTime() + EVENTS_WINDOW_HOURS * HOUR_MS),
+        new Date(centre.getTime() - EVENTS_LOOKBACK_HOURS * HOUR_MS),
+        new Date(centre.getTime() + DAY_MS + EVENTS_REFRESH_MS),
         prefs,
         signal
       )
-        .then(setEvents)
+        .then((loaded) => {
+          if (signal.aborted) return;
+          setEventsUnavailable(false);
+          setEvents(loaded);
+        })
         .catch((error: unknown) => {
           if (signal.aborted) return;
           handleError(error);
           console.warn("Events request failed", error);
+          setEventsUnavailable(true);
           setEvents([]);
         });
     };
@@ -151,17 +183,19 @@ export function App() {
 
   // Saves are sent one after another so that a slow response cannot overwrite a newer change.
   function persist(save: () => Promise<UserPrefs>) {
+    const revision = ++latestSave.current;
+    function reconcile(saved: UserPrefs) {
+      if (revision !== latestSave.current) return;
+      setPrefs(saved);
+      setSavedVersion((version) => version + 1);
+    }
     saveQueue.current = saveQueue.current.then(() =>
       save()
-        .then((saved) => {
-          setPrefs(saved);
-          setSavedVersion((version) => version + 1);
-        })
+        .then(reconcile)
         .catch(async (error: unknown) => {
           handleError(error);
           try {
-            setPrefs(await fetchSettings()); // drop the optimistic change
-            setSavedVersion((version) => version + 1);
+            if (revision === latestSave.current) reconcile(await fetchSettings());
           } catch (refetchError) {
             handleError(refetchError);
           }
@@ -183,6 +217,12 @@ export function App() {
     if (withTelegram) persist(() => saveUtc(offset));
   }
 
+  function openSettings() {
+    setOpenGroup(null);
+    setUtcOpen(false);
+    setSettingsOpen(true);
+  }
+
   const visibleEvents = useMemo(() => events.filter((event) => event.impact === "HIGH"), [events]);
 
   return (
@@ -193,8 +233,13 @@ export function App() {
         events={visibleEvents}
         isWeekend={status?.code === "WEEKEND"}
         showHint={prefsReady && !prefs.customLogicActive}
+        onOpenSettings={openSettings}
         openGroup={openGroup}
-        onToggleGroup={(key) => setOpenGroup((current) => (current === key ? null : key))}
+        onToggleGroup={(key) => {
+          setUtcOpen(false);
+          setSettingsOpen(false);
+          setOpenGroup((current) => (current === key ? null : key));
+        }}
       />
       <Header
         now={now}
@@ -203,21 +248,23 @@ export function App() {
         isUtcOpen={isUtcOpen}
         isSettingsOpen={isSettingsOpen}
         onToggleUtc={() => {
+          setOpenGroup(null);
           setUtcOpen((value) => !value);
           setSettingsOpen(false);
         }}
         onSelectUtc={changeUtcOnMain}
         onToggleSettings={() => {
-          setSettingsOpen((value) => !value);
-          setUtcOpen(false);
+          if (isSettingsOpen) setSettingsOpen(false);
+          else openSettings();
         }}
       />
+      {eventsUnavailable && !sessionExpired && <p className="news-unavailable" role="status">News unavailable</p>}
       {sessionExpired && (
         <p className="session-expired" role="alert">
           Сессия истекла, откройте приложение заново через бота
         </p>
       )}
-      {isSettingsOpen && <SettingsPanel prefs={prefs} onChange={changeFromSettings} />}
+      {isSettingsOpen && prefsReady && !sessionExpired && <SettingsPanel prefs={prefs} onChange={changeFromSettings} />}
     </main>
   );
 }

@@ -79,11 +79,13 @@ def main() -> None:
         save_calendar_html(args.save_html, html)
         print(f"Saved HTML: {Path(args.save_html)}")
 
-    events = parse_calendar_html(
+    calendar = parse_calendar_html(
         html,
         source_timezone_offset_hours=args.source_tz_offset,
-        include_impacts=include_impacts,
     )
+    if not calendar:
+        raise SystemExit("No calendar entries recognised. The database was not updated.")
+    events = [event for event in calendar if event.impact in include_impacts]
 
     # The schema is managed by Alembic: run `alembic upgrade head` before the parser.
     with SessionLocal() as db:

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,8 @@ def upsert_events(
     purged = 0
     prune_skipped_reason = None
 
+    # Repeated calendar rows share the same identity, including before the first flush.
+    events = list({event.event_hash: event for event in events}.values())
     for event in events:
         existing = db.query(EconomicEvent).filter(EconomicEvent.event_hash == event.event_hash).first()
         values = event.__dict__
@@ -66,11 +68,13 @@ def upsert_events(
             # Only the period covered by the parsed page is pruned (from the start of its first day):
             # older events and other weeks stay.
             covered_from = datetime.combine(min(event.datetime_utc for event in events).date(), time.min)
+            covered_until = datetime.combine(max(event.datetime_utc for event in events).date() + timedelta(days=1), time.min)
             pruned = (
                 db.query(EconomicEvent)
                 .filter(
                     EconomicEvent.source == source,
                     EconomicEvent.datetime_utc >= covered_from,
+                    EconomicEvent.datetime_utc < covered_until,
                     EconomicEvent.event_hash.not_in(current_hashes),
                 )
                 .delete(synchronize_session=False)

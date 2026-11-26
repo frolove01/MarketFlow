@@ -32,6 +32,8 @@ export function Header({
   onSelectUtc,
   onToggleSettings
 }: HeaderProps) {
+  const dateLabel = formatDateLine(now, utcOffset);
+  const [date, weekday] = dateLabel.split(" ");
   return (
     <>
       <header className="header">
@@ -44,7 +46,10 @@ export function Header({
               <img className={isUtcOpen ? "chevron open" : "chevron"} src={chevron} alt="" />
             </span>
           </button>
-          <div className="cell cell-date">{formatDateLine(now, utcOffset)}</div>
+          <div className="cell cell-date" title={dateLabel}>
+            <span className="full-date">{dateLabel}</span>
+            <span className="short-date">{date} {weekday.slice(0, 3)}</span>
+          </div>
           <button
             className="cell cell-gear"
             type="button"

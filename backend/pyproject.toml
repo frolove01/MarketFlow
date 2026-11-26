@@ -19,7 +19,8 @@ dependencies = [
   "alembic>=1.11",
   "httpx>=0.24.0",
   "beautifulsoup4>=4.12",
-  "playwright>=1.45"
+  # Match the browser revision shipped in backend/Dockerfile.
+  "playwright==1.60.0"
 ]
 
 [project.optional-dependencies]

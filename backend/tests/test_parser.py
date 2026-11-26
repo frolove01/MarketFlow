@@ -129,12 +129,13 @@ def titles(db) -> set[str]:
 def test_prune_removes_vanished_events_of_the_parsed_period_only(db):
     last_week = week(1, 6)
     this_week = week(8, 6)
-    upsert_events(db, last_week + this_week)
+    next_week = week(15, 6)
+    upsert_events(db, last_week + this_week + next_week)
 
     result = upsert_events(db, this_week[:5], prune_source=True)  # one event of this week disappeared
 
     assert result.pruned == 1
-    assert titles(db) == {e.title for e in last_week} | {e.title for e in this_week[:5]}
+    assert titles(db) == {e.title for e in last_week + this_week[:5] + next_week}
 
 
 def test_prune_is_skipped_for_a_suspiciously_small_page(db):
@@ -175,3 +176,10 @@ def test_changed_event_time_replaces_the_old_row(db):
     rows = db.query(EconomicEvent).all()
     assert len(rows) == 6
     assert sorted(row.datetime_utc for row in rows if row.title == events[0].title) == [datetime(2026, 1, 8, 15, 30)]
+
+
+def test_duplicate_rows_on_one_page_are_stored_once(db):
+    event = week(8, 1)[0]
+    result = upsert_events(db, [event, event])
+    assert result.created == 1
+    assert db.query(EconomicEvent).count() == 1
