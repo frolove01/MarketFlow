@@ -13,7 +13,7 @@ services:
           name: trader-mini-db
           property: connectionString
       - key: CORS_ORIGINS
-        value: https://trader-mini-frontend-i4z8.onrender.com
+        value: https://trader-mini-frontend-rhy0.onrender.com
       - key: ENVIRONMENT
         value: production
       - key: PYTHON_VERSION
@@ -21,7 +21,7 @@ services:
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_WEBAPP_URL
-        value: https://trader-mini-frontend-i4z8.onrender.com
+        value: https://trader-mini-frontend-rhy0.onrender.com
 
   - type: web
     name: trader-mini-frontend
@@ -31,7 +31,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://trader-mini-backend-hiwc.onrender.com
+        value: https://trader-mini-backend-158v.onrender.com
 
   - type: cron
     name: trader-mini-parser
